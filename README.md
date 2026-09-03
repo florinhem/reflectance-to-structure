@@ -8,7 +8,7 @@ The theoretical background, equations, and applications are described in:
 > [**From Rings to Resonance: Connecting Biophotonic Structural Color with Inverse Photonic Glasses**  
 > *arXiv*](https://arxiv.org/abs/2608.25900)
 
-In this publication, the code is applied to a dataset which is published on [**Zenodo**]()
+In this publication, the code is applied to a dataset which is published on [**Zenodo**](https://zenodo.org/records/22253800).
 
 ## Repository Structure
 
