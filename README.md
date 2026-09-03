@@ -13,7 +13,9 @@ In this publication, the code is applied to a dataset which is published on [**Z
 ## Repository Structure
 
 **`fdtd_sims.py`**: Python code for electromagnetic finite-difference time-domain simulations of disordered photonic networks. 
+
 **`fdtd_sims.ipynb`**: This notebook demonstrates the simulation workflow.
 
 **`inverse_method.py`**: Python code for inversely linking reflectance spectra to the network structure.
+
 **`inverse_method.ipynb`**: Notebook demonstrating the implementation of the inverse method.
