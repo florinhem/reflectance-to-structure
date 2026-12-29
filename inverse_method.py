@@ -11,6 +11,7 @@ import cycler
 import colour
 from scipy.interpolate import interp1d
 import matplotlib.colors as mcolors
+from matplotlib.ticker import ScalarFormatter
 
 def get_run_and_filenames_vec_without_test(filenames_vec, run_max):
     pattern = re.compile(r'run_(\d+)/')
@@ -189,7 +190,8 @@ def plot_misfit_fct_single_beta_from_data(misfit_fct_plot_path,
                                           misfit_fct_ylims=None,
                                           figsize=(6, 4),
                                           labels=None,
-                                          only_small_beta=False):
+                                          only_small_beta=False,
+                                          misfit_fct_exponent=None):
 
     # set a larger font size for the plots
     plt.rcParams.update({"font.size": 16})
@@ -265,6 +267,15 @@ def plot_misfit_fct_single_beta_from_data(misfit_fct_plot_path,
     if misfit_fct_ylims is not None:
         ax1.set_ylim(misfit_fct_ylims)
         ax2.set_ylim(misfit_fct_ylims)
+
+    if misfit_fct_exponent is not None:
+        formatter = ScalarFormatter(useMathText=True)
+        formatter.set_powerlimits(
+            (misfit_fct_exponent, misfit_fct_exponent)
+        )
+
+    ax1.yaxis.set_major_formatter(formatter)
+    ax2.yaxis.set_major_formatter(formatter)
 
     # Remove spines and ticks where the break is
     ax1.spines["right"].set_visible(False)
@@ -426,7 +437,8 @@ def plot_all_misfit_fcts_from_data(r_t_path,
                                        bond_bending_const_vec_avg, 
                                        reflection_spectra_avg,
                                        misfit_fct_ylims=None,
-                                       plot_filename_addition=""):
+                                       plot_filename_addition="",
+                                       misfit_fct_exponent=None):
 
     misfit_fct_plot_path = (
         inverse_method_plot_path 
@@ -438,7 +450,7 @@ def plot_all_misfit_fcts_from_data(r_t_path,
     os.makedirs(os.path.dirname(avg_misfit_fct_plot_path), exist_ok=True)
 
     for beta_index in range(nr_betas):
-
+    
         bond_bending_const_test = (
             order_metric_dict["bond_bending_const_vec"][
                 test_indices[beta_index*nr_test_runs]])
@@ -455,7 +467,8 @@ def plot_all_misfit_fcts_from_data(r_t_path,
             misfit_fct_plot_path, bond_bending_const_vec_avg, 
             misfit_fct, beta_index, bond_bending_const_test,
             avg_misfit_fct=False, test_index=str(test_index)+plot_filename_addition, 
-            misfit_fct_ylims=misfit_fct_ylims)
+            misfit_fct_ylims=misfit_fct_ylims,
+            misfit_fct_exponent=misfit_fct_exponent)
 
             if test_index == 0:
                 avg_misfit_fct = (
@@ -470,7 +483,8 @@ def plot_all_misfit_fcts_from_data(r_t_path,
             avg_misfit_fct_plot_path, bond_bending_const_vec_avg, 
             avg_misfit_fct, str(beta_index)+plot_filename_addition, bond_bending_const_test,
             avg_misfit_fct=True, test_index=None,
-            misfit_fct_ylims=misfit_fct_ylims)
+            misfit_fct_ylims=misfit_fct_ylims,
+            misfit_fct_exponent=misfit_fct_exponent)
 
     return
 
@@ -530,7 +544,8 @@ def plot_misfit_fcts(order_metric_path,
                          dataset_name=None, 
                          sim_filename_addition="",
                          plot_filename_addition="",
-                         misfit_fct_ylims=None):
+                         misfit_fct_ylims=None,
+                         misfit_fct_exponent=None):
 
     nr_test_runs = nr_runs - nr_networks_per_avg
     total_nr_networks = nr_networks_per_avg * nr_betas
@@ -556,7 +571,8 @@ def plot_misfit_fcts(order_metric_path,
         order_metric_dict, test_indices, test_filenames_vec, 
         bond_bending_const_vec_avg, reflection_spectra_avg, 
         misfit_fct_ylims=misfit_fct_ylims,
-        plot_filename_addition=plot_filename_addition)
+        plot_filename_addition=plot_filename_addition,
+        misfit_fct_exponent=misfit_fct_exponent)
 
     return
 
@@ -640,7 +656,8 @@ def plot_misfit_fcts_multiple_networks_from_r_t_dict(order_metric_path_vec,
                               misfit_fct_ylims=None,
                               figsize=(6, 4),
                               only_small_beta=False,
-                              start_at_color=0):
+                              start_at_color=0,
+                              misfit_fct_exponent=None):
 
     # Get the default color cycle
     default_cycle = plt.rcParams['axes.prop_cycle']
@@ -703,7 +720,8 @@ def plot_misfit_fcts_multiple_networks_from_r_t_dict(order_metric_path_vec,
                                           misfit_fct_ylims=misfit_fct_ylims,
                                           figsize=figsize,
                                           labels=inverse_method_data_label_vec,
-                                          only_small_beta=only_small_beta)
+                                          only_small_beta=only_small_beta,
+                                          misfit_fct_exponent=misfit_fct_exponent)
 
     # plot the misfit functions on top of each other
     plot_misfit_fct_single_beta_from_data(misfit_fct_plot_path, 
@@ -716,7 +734,8 @@ def plot_misfit_fcts_multiple_networks_from_r_t_dict(order_metric_path_vec,
                                       misfit_fct_ylims=misfit_fct_ylims,
                                       figsize=figsize,
                                       labels=inverse_method_data_label_vec,
-                                      only_small_beta=only_small_beta)
+                                      only_small_beta=only_small_beta,
+                                      misfit_fct_exponent=misfit_fct_exponent)
 
     # for each network type, print the beta value where the misfit function
     # is minimal and print this minimal value of the misfit fct
@@ -1281,6 +1300,7 @@ def plot_avg_reflection_spectra(inverse_method_data_path,
                                 beta_values = [0.2, 0.8, 10.0],
                                 beta_labels = None,
                                 ylims=(0, 0.32),
+                                ylabel=None,
                                 other_spectra_paths=[],
                                 other_spectra_labels=[],
                                 other_spectra_factors=[],
@@ -1304,6 +1324,9 @@ def plot_avg_reflection_spectra(inverse_method_data_path,
     # if the colors is None, use the default color cycle
     if color_vec is None:
         color_vec = plt.rcParams['axes.prop_cycle'].by_key()['color'][:len(beta_values)+len(other_spectra_paths)]
+
+    if ylabel is None:
+        ylabel = r"Reflectance $\langle R(\nu, \beta) \rangle$"
 
     inverse_method_data_path += f"target_{target_nr}/"
     avg_reflection_spectra_plot_path = (
@@ -1347,7 +1370,7 @@ def plot_avg_reflection_spectra(inverse_method_data_path,
                         color=color_vec[len(beta_values)+i])
 
     plt.xlabel(r"Frequency $\nu = \omega d / (2 \pi c)$")
-    plt.ylabel(r"Reflectance $\langle R(\nu, \beta) \rangle$")
+    plt.ylabel(ylabel)
     plt.legend(loc=legend_loc)
     plt.xlim(freq_integration_lims)
     plt.ylim(ylims)
