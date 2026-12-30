@@ -3,18 +3,12 @@
 # Import packages
 import os
 import numpy as np
-import matplotlib.pylab as plt
-import trimesh
 import h5py
 import networkx as nx
 import glob
 import tidy3d as td
 import tidy3d.web as web
-from tidy3d.plugins.resonance import ResonanceFinder
 from scipy.interpolate import interp1d
-import colour
-import matplotlib.colors as mcolors
-from scipy.ndimage import maximum_filter, minimum_filter
 
 
 
@@ -237,62 +231,15 @@ def get_structure_from_network_for_sim(network_for_sim_path,
     return structure
 
 
-def get_tfsf_source(freq0,
-                         relative_freqw_planewave,
-                         slab_thickness,
-                         spacing,
-                         inclination_angle=0,
-                         polarization="Ex",
-                         source_spatial_width=None):
-    """Create a total field scattered field (TFSF) source with a given 
-    frequency and bandwidth. This source is recommended when injecting a
-    plane wave without periodic boundary conditions."""
+def get_pol_angle(polarization):
+    """Return the polarization angle of the (first) source. """
 
-    if source_spatial_width is None:
-        source_spatial_width = td.inf
-    
-    fwidth = relative_freqw_planewave * freq0
-    pulse = td.GaussianPulse(
-            freq0=freq0,
-            fwidth=fwidth
-        )
-
-    source = td.TFSF(
-        size=(source_spatial_width, 
-              source_spatial_width, 
-              0.7*spacing + 0.5*slab_thickness),
-        center=(0, 0, - (0.7*spacing + 0.5*slab_thickness)/2),
-        source_time=pulse,
-        injection_axis=2,  
-        direction="+",
-        name="tfsf",
-        pol_angle=0,
-        angle_theta= inclination_angle/180*np.pi,
-    )
-
-    sources = [source]
-
-    if polarization == "rc" or polarization == "lc":
-        if polarization == "rc":
-            phase = np.pi/2
-        else:
-            phase = -np.pi/2
-
-        source_y = td.TFSF(
-            size=(source_spatial_width, 
-              source_spatial_width, 
-              0.7*spacing + 0.5*slab_thickness),
-            center=(0, 0, - (0.7*spacing + 0.5*slab_thickness)/2),
-            source_time=pulse.copy(update={"phase": phase}),
-            injection_axis=2,
-            direction="+",
-            name="tfsf_y",
-            pol_angle=np.pi/2, # Orthogonal to the first source
-            angle_theta=inclination_angle/180*np.pi,
-        )
-        sources.append(source_y)
-
-    return sources
+    if polarization in ("Ex", "rc", "lc"):
+        return 0
+    elif polarization == "Ey":
+        return np.pi/2
+    raise ValueError(f"The polarization {polarization!r} is not implemented. "
+                     "Use 'Ex', 'Ey', 'rc' or 'lc'.")
 
 
 def get_planewave_source(freq0,
@@ -318,7 +265,7 @@ def get_planewave_source(freq0,
         size=(source_spatial_width, source_spatial_width, 0),
         center=(0, 0, - slab_thickness/2 - 0.7*spacing),
         direction='+',
-        pol_angle=0,
+        pol_angle=get_pol_angle(polarization),
         angle_theta = inclination_angle/180*np.pi,  # Convert to radians
         name='planewave',
     )
@@ -349,8 +296,7 @@ def get_monitors_r_t(freq_range,
                               slab_thickness,
                               spacing,
                               nr_monitored_freqs=301,
-                              monitor_spatial_width=None,
-                              tfsf_normalization=False
+                              monitor_spatial_width=None
                               ):
     """Create two monitors for the transmission and reflection of a slab. """
 
@@ -369,13 +315,8 @@ def get_monitors_r_t(freq_range,
         name='reflection_monitor',
     )
 
-    if tfsf_normalization:
-        monitor_t_z_coord = - slab_thickness/4
-    else:
-        monitor_t_z_coord = slab_thickness/2 + 0.9*spacing
-
     monitor_t = td.FluxMonitor(
-        center = (0, 0, monitor_t_z_coord),
+        center = (0, 0, slab_thickness/2 + 0.9*spacing),
         size = (monitor_spatial_width, monitor_spatial_width, 0),
         freqs = monitor_freqs,
         name='transmission_monitor',
@@ -389,8 +330,7 @@ def get_field_monitors(freq_range,
                        smallest_wavelength,
                        spacing,
                        nr_monitored_freqs=301,
-                       monitor_spatial_width=None,
-                       tfsf_normalization=False
+                       monitor_spatial_width=None
                        ):
     """Create four monitors measuring the transmitted and reflected fields,
     both in the near-field and far-field. """
@@ -423,14 +363,8 @@ def get_field_monitors(freq_range,
         fields=["Ex", "Ey", "Ez", "Hx", "Hy", "Hz"],
     )
 
-    if tfsf_normalization:
-        monitor_t_nf_z_coord = monitor_t_ff_z_coord = - slab_thickness/4
-    else:
-        monitor_t_nf_z_coord = slab_thickness/2 + 0.5*smallest_wavelength
-        monitor_t_ff_z_coord = slab_thickness/2 + 0.9*spacing
-
     monitor_t_nf = td.FieldMonitor(
-        center = (0, 0, monitor_t_nf_z_coord),
+        center = (0, 0, slab_thickness/2 + 0.5*smallest_wavelength),
         size=(monitor_spatial_width, monitor_spatial_width, 0),
         freqs=monitor_freqs,
         name="trans_nf_monitor",
@@ -438,7 +372,7 @@ def get_field_monitors(freq_range,
     )
 
     monitor_t_ff = td.FieldMonitor(
-        center = (0, 0, monitor_t_ff_z_coord),
+        center = (0, 0, slab_thickness/2 + 0.9*spacing),
         size=(monitor_spatial_width, monitor_spatial_width, 0),
         freqs=monitor_freqs,
         name="trans_ff_monitor",
@@ -447,6 +381,31 @@ def get_field_monitors(freq_range,
 
     return [monitor_r_nf, monitor_r_ff, monitor_f_center, monitor_t_nf, 
             monitor_t_ff]
+
+
+def get_volume_field_monitor(freqs_nat_units,
+                             slab_thickness,
+                             interval=2,
+                             margin_incident=0.3,
+                             margin_transmitted=0.1):
+    """Create a 3D monitor that records the complex electric near field (Ex, 
+    Ey, Ez) in the whole slab at the given frequencies in natural units.
+
+    Laterally, the monitor covers the whole simulation box. Along z, it covers 
+    the slab plus a margin on the side of the source and on the transmission 
+    side. Only every interval-th grid point is stored along each axis."""
+
+    z_min = - slab_thickness/2 - margin_incident
+    z_max = slab_thickness/2 + margin_transmitted
+
+    return td.FieldMonitor(
+        center=(0, 0, (z_min + z_max)/2),
+        size=(td.inf, td.inf, z_max - z_min),
+        freqs=[freq * td.C_0 for freq in freqs_nat_units],
+        interval_space=(interval, interval, interval),
+        name="volume_field_monitor",
+        fields=["Ex", "Ey", "Ez"],
+    )
 
 
 def get_nr_dipoles_per_dim(freq0_nat_units,
@@ -507,11 +466,23 @@ def get_sim_network_r_t(network_for_sim_path,
                             adaptive_grid=True,
                             nr_monitored_freqs=201,
                             pbc=True,
-                            tfsf_source=False,
                             field_monitors=False,
+                            volume_field_monitor=False,
+                            volume_field_freqs_nat_units=None,
+                            volume_field_interval=2,
+                            refine_network_grid=False,
                             ):
     """Create a FDTD simulation with an incoming gaussian pulse and measure
     reflection and transmission.
+
+    volume_field_monitor: if True, also record Ex, Ey and Ez in the whole slab
+        (3D) at the frequencies volume_field_freqs_nat_units (list, in the same
+        units as freq0_nat_units; default: only freq0_nat_units).
+        volume_field_interval is the spatial down-sampling in grid cells. The 
+        normalization simulation does not contain this monitor.
+    refine_network_grid: if True, the adaptive grid resolves the wavelength 
+        inside the network. If False, it only resolves the vacuum wavelength
+        (cheaper, but less accurate).
     """
 
     if slab_width is None:
@@ -530,10 +501,30 @@ def get_sim_network_r_t(network_for_sim_path,
                     td.constants.C_0 / freq_range[0])
     spacing = lambda_range[-1]
 
+    if volume_field_monitor:
+        if volume_field_freqs_nat_units is None:
+            volume_field_freqs_nat_units = [freq0_nat_units]
+        volume_field_freqs_nat_units = np.atleast_1d(
+            volume_field_freqs_nat_units)
+        min_freq, max_freq = freq_range / td.C_0
+        # Allow for rounding at the edges of the band
+        if (np.any(volume_field_freqs_nat_units < min_freq*(1-1e-9)) 
+            or np.any(volume_field_freqs_nat_units > max_freq*(1+1e-9))):
+            raise ValueError(
+                "volume_field_freqs_nat_units must lie between "
+                f"{min_freq:.4g} and {max_freq:.4g}.")
+
     # Convert time to FDTD units
     run_time = runtime_f_min / freq_range[0]
 
     sim_box_size = get_sim_box_size(slab_width, target_orientation)
+
+    # With periodic boundaries, the lateral size must be a period of the 
+    # rotated network, which is not slab_width for (110) and (111)
+    if pbc:
+        lateral_size = sim_box_size[:2]
+    else:
+        lateral_size = (slab_width, slab_width)
     
     structure = get_structure_from_network_for_sim(
         network_for_sim_path, 
@@ -556,62 +547,48 @@ def get_sim_network_r_t(network_for_sim_path,
     
     box_medium = td.Medium(permittivity=1)
 
-    box_structure_z = td.Structure(
-        geometry=td.GeometryGroup(geometries=[box_1, box_2]), 
-        medium=box_medium)
+    boxes = [box_1, box_2]
     
-    if buffer_width == 0.0:
-        structures = [structure, box_structure_z]
-    else:
+    if buffer_width != 0.0:
         # Create four more boxes as a buffer between the sample and the 
         # simulation box edges
-        box_3 = td.Box(center=((slab_width+buffer_width+1)/2, 0, 0), 
+        box_3 = td.Box(center=((lateral_size[0]+buffer_width+1)/2, 0, 0), 
                        size=(buffer_width+1, td.inf, td.inf))
-        box_4 = td.Box(center=(-(slab_width+buffer_width+1)/2, 0, 0), 
+        box_4 = td.Box(center=(-(lateral_size[0]+buffer_width+1)/2, 0, 0), 
                        size=(buffer_width+1, td.inf, td.inf))
-        box_5 = td.Box(center=(0, (slab_width+buffer_width+1)/2, 0),
+        box_5 = td.Box(center=(0, (lateral_size[1]+buffer_width+1)/2, 0),
                        size=(td.inf, buffer_width+1, td.inf))
-        box_6 = td.Box(center=(0, -(slab_width+buffer_width+1)/2, 0),
+        box_6 = td.Box(center=(0, -(lateral_size[1]+buffer_width+1)/2, 0),
                        size=(td.inf, buffer_width+1, td.inf))
-        
-        box_structure_x = td.Structure(
-            geometry=td.GeometryGroup(geometries=[box_3, box_4]), 
-            medium=box_medium)
-        box_structure_y = td.Structure(
-            geometry=td.GeometryGroup(geometries=[box_5, box_6]), 
-            medium=box_medium)
+        boxes.extend([box_3, box_4, box_5, box_6])
 
-        structures = [structure, box_structure_z, box_structure_x, 
-                      box_structure_y]
-
-    if tfsf_source:
-        # raise an error if buffer is 0.0, since a buffer is required with tfsf
-        if buffer_width == 0.0:
-            raise ValueError(
-                "Buffer width cannot be zero when using TFSF source.")
-
-        sources = get_tfsf_source(freq0,
-                             relative_freqw_planewave,
-                             slab_thickness,
-                             spacing,
-                             inclination_angle=0,
-                             polarization=polarization,
-                             source_spatial_width=slab_width+buffer_width)
+    if refine_network_grid:
+        # Every box must be its own structure: the automatic mesher uses the
+        # bounding box of a structure. The bounding box of two grouped boxes on
+        # opposite sides covers the network, which is then meshed as vacuum.
+        box_structures = [td.Structure(geometry=box, medium=box_medium) 
+                          for box in boxes]
     else:
-        sources = get_planewave_source(freq0,
-                             relative_freqw_planewave,
-                             slab_thickness,
-                             spacing,
-                             inclination_angle=0,
-                             polarization=polarization,
-                             source_spatial_width=source_spatial_width)
+        box_structures = [
+            td.Structure(geometry=td.GeometryGroup(geometries=boxes[i:i+2]), 
+                         medium=box_medium)
+            for i in range(0, len(boxes), 2)]
+
+    structures = [structure] + box_structures
+
+    sources = get_planewave_source(freq0,
+                         relative_freqw_planewave,
+                         slab_thickness,
+                         spacing,
+                         inclination_angle=0,
+                         polarization=polarization,
+                         source_spatial_width=source_spatial_width)
     
     monitors = get_monitors_r_t(freq_range=freq_range,
         slab_thickness=slab_thickness,
         spacing=spacing,
         nr_monitored_freqs=nr_monitored_freqs,
-        monitor_spatial_width=monitor_spatial_width,
-        tfsf_normalization=False)
+        monitor_spatial_width=monitor_spatial_width)
 
     if field_monitors:
         monitors.extend(get_field_monitors(freq_range=freq_range,
@@ -619,8 +596,15 @@ def get_sim_network_r_t(network_for_sim_path,
             smallest_wavelength=lambda_range[0],
             spacing=spacing,
             nr_monitored_freqs=nr_monitored_freqs,
-            monitor_spatial_width=monitor_spatial_width,
-            tfsf_normalization=False))
+            monitor_spatial_width=monitor_spatial_width))
+
+    # The volume monitor is only added to the simulation with the network
+    monitors_sim = list(monitors)
+    if volume_field_monitor:
+        monitors_sim.append(get_volume_field_monitor(
+            freqs_nat_units=volume_field_freqs_nat_units,
+            slab_thickness=slab_thickness,
+            interval=volume_field_interval))
     
     # Apply the given boundary conditions
     if pbc:
@@ -646,13 +630,13 @@ def get_sim_network_r_t(network_for_sim_path,
             nr_source_points_per_dim)
         grid_spec = td.GridSpec.uniform(dl=yee_grid_size)
     
-    sim = td.Simulation(size=(slab_width+2*buffer_width, 
-                               slab_width+2*buffer_width, 
+    sim = td.Simulation(size=(lateral_size[0]+2*buffer_width, 
+                               lateral_size[1]+2*buffer_width, 
                                slab_thickness + 2*spacing),
                         grid_spec=grid_spec,
                         structures=structures,
                         sources=sources,
-                        monitors=monitors,
+                        monitors=monitors_sim,
                         run_time=run_time,
                         boundary_spec=boundary_spec,
                         normalize_index=None,)
@@ -661,22 +645,8 @@ def get_sim_network_r_t(network_for_sim_path,
     check_time_step_grid_point_limit(sim)
 
     # Create a second normalization simulation
-    if tfsf_source:
-        # in case of the tfsf source, we need to move the transmission
-        # monitor inside the tfsf box, since, without a structure, there is no 
-        # scattered field outside this box
-        monitors_normalization = get_monitors_r_t(freq_range=freq_range,
-            slab_thickness=slab_thickness,
-            spacing=spacing,
-            nr_monitored_freqs=nr_monitored_freqs,
-            monitor_spatial_width=monitor_spatial_width,
-            tfsf_normalization=tfsf_source)
-
-        sim_normalize = sim.copy(update={'structures':[], 
-                                         'monitors':monitors_normalization})
-
-    else:
-        sim_normalize = sim.copy(update={'structures':[]})
+    sim_normalize = sim.copy(update={'structures':[],
+                                     'monitors':monitors})
     
     return [sim, sim_normalize]
 
@@ -690,6 +660,16 @@ def run_multiple_sims(sim_dict, save_path, batch_name="batch"):
         real_cost = web.real_cost(task_id)
         print("Real cost of task " + task_name + ":" , real_cost)
     return sim_batch
+
+
+
+def download_batch(sim_batch, save_path):
+    """Download the results of a batch returned by run_multiple_sims to
+    save_path/<task name>.hdf5. """
+    for task_name, task_id in sim_batch.task_ids.items():
+        path = os.path.join(save_path, task_name + ".hdf5")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        web.download(task_id, path=path)
 
 
 
@@ -752,6 +732,59 @@ def save_r_t_from_sim_data(sim_data,
 
     # Save the data to an h5 file
     with h5py.File(save_path+filename+filename_addition, 'w') as f:
+        for key, value in data_dict.items():
+            f.create_dataset(key, data=value)
+
+    return data_dict
+
+
+
+def save_volume_field_from_sim_data(sim_data, 
+                                    sim_data_normalize,
+                                    save_path,
+                                    filename="some_network"):
+    """Save the 3D electric field recorded with volume_field_monitor=True to an
+    h5 file.
+
+    The datasets Ex, Ey and Ez are complex with the axes (x, y, z, frequency).
+    They are divided by the amplitude of the incident plane wave, so that
+    |Ex|^2 + |Ey|^2 + |Ez|^2 is the intensity enhancement |E|^2/|E_0|^2. The 
+    phase is only defined up to a constant for each frequency. The coordinates
+    x, y, z are in micrometers and freqs is in the same units as 
+    freq0_nat_units. """
+
+    sim = sim_data.simulation
+    source = sim.sources[0]
+
+    field_data = sim_data["volume_field_monitor"]
+    field_freqs = np.array(field_data.monitor.freqs)
+
+    # Incident power at the frequencies of the field monitor. The spectrum of
+    # the source is a Gaussian, so its logarithm is interpolated. 
+    flux = sim_data_normalize["transmission_monitor"].flux
+    freqs = np.array(flux.f)
+    power = np.array(flux)
+    valid = power > 0
+    log_power = interp1d(freqs[valid] / td.C_0, np.log(power[valid]), 
+                         kind="cubic", fill_value="extrapolate")
+    incident_power = np.exp(log_power(field_freqs / td.C_0))
+
+    # Amplitude of the plane wave in vacuum: P = |E_0|^2 / (2 eta_0) * area
+    area = (min(source.size[0], sim.size[0]) 
+            * min(source.size[1], sim.size[1]))
+    incident_amplitude = np.sqrt(2 * td.ETA_0 * incident_power / area)
+
+    data_dict = {
+        component: (np.array(getattr(field_data, component)) 
+                    / incident_amplitude).astype(np.complex64)
+        for component in ["Ex", "Ey", "Ez"]}
+    data_dict.update(
+        x=np.array(field_data.Ex.x),
+        y=np.array(field_data.Ex.y),
+        z=np.array(field_data.Ex.z),
+        freqs=field_freqs / td.C_0)
+
+    with h5py.File(save_path+filename+"_volume_field.hdf5", 'w') as f:
         for key, value in data_dict.items():
             f.create_dataset(key, data=value)
 
